@@ -1,138 +1,184 @@
-# PDF to Map — анализ (этап 1)
+# PDF to Map — design notes
 
-Дата: 2026-12-13. Цель: встраиваемый модуль «картинка/PDF → 3+ точки соответствия → наложение на карту с прозрачностью».
+*December 2026.* The goal: an embeddable module that takes an image or PDF, lets the user mark three or more matching points, and lays the document over a map with adjustable opacity.
 
-Пометки достоверности: **[✓]** — проверено поиском сегодня; без пометки — по памяти, перед внедрением сверить с репозиторием (особенно лицензии).
+These notes record why the project is built the way it is: what already exists, the math, the choice between browser and server, the storage format, the interface, and the plan.
 
-## Вывод в одном абзаце
+> **Reliability of the survey.** Items marked **[✓]** were checked against the projects' own pages in December 2026. Unmarked items are from memory. Verify licences against each repository before depending on them.
 
-Тяжёлый GIS-сервер не нужен. Вся привязка (математика, деформация, показ) делается в браузере: своё небольшое ядро преобразований (≈300 строк, без зависимостей) + деформация через WebGL-сетку + тонкие адаптеры под Leaflet / MapLibre / OpenLayers. Сохраняется исходный файл и JSON с точками (GCP), а не «запечённый» растр. GDAL нужен только для необязательного экспорта GeoTIFF/тайлов — отдельным маленьким сервисом (или командой, которую модуль генерирует сам). Рабочий прототип: `prototype/index.html`.
+## Contents
 
-## 1. Готовые продукты и библиотеки
+1. [Summary](#summary)
+2. [Existing tools and libraries](#1-existing-tools-and-libraries)
+3. [The math](#2-the-math)
+4. [Is a GIS server needed?](#3-is-a-gis-server-needed)
+5. [Storage and delivery](#4-storage-and-delivery)
+6. [Interface](#5-interface)
+7. [Stack and architecture](#6-stack-and-architecture)
+8. [Plan and effort](#7-plan-and-effort)
+9. [Risks and open questions](#8-risks-and-open-questions)
+10. [Status](#9-status)
 
-| Проект | Что даёт | Лицензия | Зрелость | Подходит нам? |
+## Summary
+
+A heavy GIS server is not needed. Georeferencing — the math, the warp and the display — runs entirely in the browser:
+
+- a small transformation core of about 300 lines with no dependencies;
+- a WebGL mesh warp;
+- thin adapters for Leaflet, MapLibre and OpenLayers.
+
+What gets stored is the source file and a JSON file with the control points, not a "baked" raster. GDAL is needed only for GeoTIFF and tile export, as a small separate service.
+
+## 1. Existing tools and libraries
+
+| Project | What it gives | Licence | Maturity | Fit |
 |---|---|---|---|---|
-| **Leaflet** `ImageOverlay` | прямоугольник по bounds, прозрачность | BSD-2 | очень зрелый | как «контейнер» для готового растра — да (так сделан прототип) |
-| **Leaflet.ImageOverlay.Rotated** | картинка по 3 углам (аффинное через CSS) | Beerware | маленький, старый, рабочий | только аффинное, без ошибок/точек — нет |
-| **Leaflet.DistortableImage** (Public Lab) | растягивание за 4 угла (CSS matrix3d), панель инструментов | MIT в package.json, в каталогах встречается BSD-2 **[✓ расхождение]** | v0.21.x, развитие вялое **[✓]** | это «тянуть за углы», а не привязка по точкам; UX не наш |
-| **MapLibre GL JS** `image` source | картинка по 4 углам, `raster-opacity`, `setCoordinates` **[✓]** | BSD-3 | очень зрелый | 4 угла = два треугольника: точно для аффинного, неточно для перспективы; для TPS нужен custom layer |
-| **OpenLayers** `ImageStatic` + репроекция | растр в любой проекции (proj4), перепроецирование на лету | BSD-2 | очень зрелый | хорош, если проект уже на OL |
-| **ol-ext** `GeoImage` | центр + поворот + масштаб, обрезка полигоном **[✓]** | BSD-3 / CeCILL-B | активный | только подобие; есть образец Map-georeferencer |
-| **Allmaps** (`@allmaps/transform`, `render`, `leaflet`/`maplibre`/`openlayers`) | полный набор: Helmert, полиномы 1–3, TPS, проективное; WebGL-рендер; формат IIIF Georeference Annotation | MIT **[✓]** | 1.0-beta, активно развивается **[✓]** | `transform` можно взять как есть. Рендер требует IIIF Image API (тайловый сервер картинок) — для «загрузил фото» это лишняя инфраструктура |
-| **MapWarper** | веб-приложение привязки старых карт | MIT | зрелый, но Rails + GDAL + PostGIS + MapServer | тяжёлый монолит, не модуль — нет; полезен как образец UX |
-| **QGIS Georeferencer** | эталон: все типы преобразований, таблица невязок | GPL-2+ | эталон | настольный, не встраивается; сверяем с ним результаты |
-| **GDAL** (`gdal_translate -gcp`, `gdalwarp -order/-tps`) | эталонная деформация, GeoTIFF/COG, тайлы | MIT | эталон | для экспорта — да (сервер или CLI) |
-| **gdal3.js** (GDAL в WebAssembly) | `gdalwarp` прямо в браузере **[✓]** | LGPL-2.1+ **[✓]** | рабочий, GDAL 3.8 | вариант экспорта GeoTIFF без сервера; тяжёлая загрузка (десятки МБ) |
-| **georeferencer.com** (MapTiler) | облачный сервис привязки | проприетарный SaaS | зрелый | не встраивается; образец UX (две панели, лупа) |
-| **pdf.js** | растеризация страниц PDF в canvas | Apache-2.0 | очень зрелый | да |
-| **proj4js** | пересчёт координат (LKS94 / EPSG:3346 ↔ WGS84) | MIT | очень зрелый | да, когда нужны координаты в LKS94 |
-| **geotiff.js** | чтение/простая запись GeoTIFF в браузере | MIT | зрелый | запасной вариант экспорта без GDAL |
+| **Leaflet** `ImageOverlay` | An image in a bounding box, with opacity | BSD-2 | Very mature | Yes, as the container for an already warped raster. This is what the app uses |
+| **Leaflet.ImageOverlay.Rotated** | An image placed by 3 corners (affine, via CSS) | Beerware | Small, old, works | No: affine only, no points, no error figures |
+| **Leaflet.DistortableImage** (Public Lab) | Drag 4 corners (CSS `matrix3d`), a toolbar | MIT in `package.json`; some catalogues list BSD-2 **[✓ they disagree]** | v0.21.x, slow development **[✓]** | No: it is "drag the corners", not point-based georeferencing |
+| **MapLibre GL JS** `image` source | An image placed by 4 corners, `raster-opacity`, `setCoordinates` **[✓]** | BSD-3 | Very mature | Partly: 4 corners are drawn as two triangles, which is exact for affine and wrong for perspective. TPS needs a custom layer |
+| **OpenLayers** `ImageStatic` + reprojection | A raster in any projection (proj4), reprojected on the fly | BSD-2 | Very mature | Good when the host project already uses OpenLayers |
+| **ol-ext** `GeoImage` | Centre, rotation and scale; crop by polygon **[✓]** | BSD-3 / CeCILL-B | Active | Similarity only. Its Map-georeferencer demo is a useful reference |
+| **Allmaps** (`@allmaps/transform`, `render`, `leaflet` / `maplibre` / `openlayers`) | The full set: Helmert, polynomials 1–3, TPS, projective; a WebGL renderer; the IIIF Georeference Annotation format | MIT **[✓]** | 1.0 beta, actively developed **[✓]** | `transform` can be used as is. The renderer needs an IIIF Image API server, which is extra infrastructure for "I uploaded a photo" |
+| **MapWarper** | A web app for georeferencing old maps | MIT | Mature, but Rails + GDAL + PostGIS + MapServer | No: a heavy monolith, not a module. Useful as an interface reference |
+| **QGIS Georeferencer** | The reference: every transformation type, a residual table | GPL-2+ | The reference | Desktop only, cannot be embedded. Used to check results |
+| **GDAL** (`gdal_translate -gcp`, `gdalwarp -order` / `-tps`) | The reference warp; GeoTIFF, COG, tiles | MIT | The reference | Yes, for export |
+| **gdal3.js** (GDAL in WebAssembly) | `gdalwarp` in the browser **[✓]** | LGPL-2.1+ **[✓]** | Works, GDAL 3.8 | A way to export GeoTIFF without a server, at the cost of a download of tens of megabytes |
+| **georeferencer.com** (MapTiler) | A hosted georeferencing service | Proprietary SaaS | Mature | Cannot be embedded. Interface reference: two panes, a magnifier |
+| **pdf.js** | Renders PDF pages to a canvas | Apache-2.0 | Very mature | Yes |
+| **proj4js** | Coordinate conversion, such as LKS94 (EPSG:3346) ↔ WGS84 | MIT | Very mature | Yes, when coordinates in a national grid are needed |
+| **geotiff.js** | Reads and writes simple GeoTIFFs in the browser | MIT | Mature | A fallback for export without GDAL |
 
-Итог по лицензиям: всё нужное — MIT/BSD/Apache. GPL (QGIS) и LGPL (gdal3.js) в ядро не попадают; gdal3.js допустим как отдельно подгружаемый необязательный модуль.
+**Licences.** Everything the project needs is MIT, BSD or Apache. GPL (QGIS) and LGPL (gdal3.js) code stays out of the core; gdal3.js would be acceptable as a separately loaded optional module.
 
-## 2. Математика
+**Conclusion.** No existing library does the whole job. The corner-dragging plugins have no control points or error figures. Allmaps comes closest, but its renderer is built around IIIF. MapWarper and QGIS are applications, not modules.
 
-Считаем в EPSG:3857 (метры Web Mercator): карта в браузере линейна именно в нём. Координаты документа — пиксели, ось Y переворачиваем. Перед решением обе группы точек нормируются (центр → 0, средний радиус → 1), иначе системы плохо обусловлены.
+## 2. The math
 
-| Преобразование | Мин. точек | Параметров | Когда |
+All fitting is done in EPSG:3857 (Web Mercator metres), because a web map is linear in exactly that system. Document coordinates are pixels with the Y axis flipped. Both point sets are normalised before solving — centroid to zero, mean radius to one — otherwise the systems are badly conditioned.
+
+| Transformation | Min. points | Parameters | Use it for |
 |---|---|---|---|
-| Подобие (Helmert): сдвиг, поворот, масштаб | 2 | 4 | точный план в масштабе; даёт предпросмотр уже после 2-й точки |
-| **Аффинное** | **3** | 6 | скан/PDF плана, чертёж — вариант по умолчанию |
-| Проективное (homography) | 4 | 8 | фото листа под углом |
-| Полином 2-й степени | 6 | 12 | старые карты, лёгкие искажения |
-| Thin plate spline | 3 (смысл с 5+) | 2·(n+3) | мятые листы, склейки, локальные искажения |
+| Similarity (Helmert): shift, rotation, scale | 2 | 4 | An accurate plan drawn to scale. Also gives a preview after the second point |
+| **Affine** | **3** | 6 | A scan or PDF of a plan or drawing. The default |
+| Projective (homography) | 4 | 8 | A photo of a sheet taken at an angle |
+| Polynomial, 2nd order | 6 | 12 | Old maps with mild distortion |
+| Thin plate spline (TPS) | 3 (useful from 5) | 2·(n+3) | Crumpled sheets, stitched scans, local distortion |
 
-- При точках сверх минимума — метод наименьших квадратов. Невязка точки = расстояние между «куда попала» и «куда поставили», в метрах (с поправкой cos φ). **RMS** = корень из среднего квадрата невязок.
-- Ровно минимум точек (и TPS всегда) дают нулевую невязку — контроля нет. Поэтому: просим на одну точку больше минимума; для TPS показываем отклонение от аффинного.
-- **Плохая точка**: сама по себе невязка обманчива (МНК «размазывает» ошибку на всех — в тесте сдвиг одной точки на 40 пикс. дал у всех ~13 м). Надёжнее leave-one-out: убираем по одной, и та, без которой RMS падает вдвое и больше, — виновата. Сделано в прототипе.
-- Перспектива опасна вырождением (линия горизонта проходит через лист) — проверяем знак знаменателя по всей сетке и отказываемся с понятным сообщением.
-- Фото под углом исправляет только проективное. Мятая бумага и дисторсия объектива — TPS или полином.
-- Точность ограничена не математикой, а подложкой: OSM/ортофото ±1–3 м. Для сантиметров нужны координаты геодезиста, вводимые цифрами (LKS94 через proj4js).
+**Residuals and RMS.** With more points than the minimum, the fit is least squares. A point's residual is the distance between where the transformation puts it and where the user put it, in metres on the ground (Mercator distance times cos φ). RMS is the root of the mean squared residual.
 
-## 3. Нужен ли GIS-сервер
+**No check at the minimum.** Exactly the minimum number of points — and TPS always — gives zero residuals, so there is nothing to check. The app therefore asks for one point more than the minimum, and for TPS it shows the deviation from the affine fit.
 
-| | В браузере (WebGL/canvas) | Бэкенд с GDAL |
+**Finding the bad point.** A plain residual is misleading: least squares spreads one mistake over every point. In a test, moving one point by 40 pixels gave all points a residual of about 13 m. Leave-one-out is more reliable: drop each point in turn, and the one whose removal at least halves the RMS of the rest is the culprit.
+
+**Degenerate perspective.** A homography breaks down when the horizon line crosses the sheet. The app checks the sign of the denominator over the whole mesh and refuses with a clear message.
+
+**Which distortion needs what.** Only the projective transformation corrects a photo taken at an angle. Crumpled paper and lens distortion need TPS or a polynomial.
+
+**Accuracy.** The limit is the base map, not the math: OpenStreetMap and orthophotos are good to about 1–3 m. Centimetre accuracy needs surveyed coordinates typed in as numbers.
+
+## 3. Is a GIS server needed?
+
+| | In the browser (WebGL / canvas) | Backend with GDAL |
 |---|---|---|
-| Интерактив | мгновенно, перерисовка при перетаскивании точки | секунды на каждую правку |
-| Инфраструктура | ничего | Docker с GDAL, очередь, хранилище |
-| Качество | билинейная + mipmap; для экрана достаточно | lanczos/cubic, эталон |
-| Размер | текстура до 4096–16384 пикс. (на телефонах 4096) | любой |
-| Большие PDF (A0, 600 dpi) | растеризуем до ~4–6 тыс. пикс.; глубокий зум мутный | тайловая пирамида на полном разрешении |
-| GeoTIFF / COG / тайлы | PNG + world-файл; GeoTIFF через geotiff.js или gdal3.js | родное |
-| Приватность | файл не покидает устройство | файл на сервере |
+| Interactivity | Instant; redraws while a point is dragged | Seconds per edit |
+| Infrastructure | None | A GDAL container, a queue, storage |
+| Quality | Bilinear with mipmaps; enough for the screen | Lanczos or cubic; the reference |
+| Size | Texture limit of 4096–16384 px (4096 on phones) | Any |
+| Large PDFs (A0 at 600 dpi) | Rasterised to about 4–6 thousand pixels; blurry at deep zoom | A tile pyramid at full resolution |
+| GeoTIFF, COG, tiles | PNG with a world file; GeoTIFF via geotiff.js or gdal3.js | Native |
+| Privacy | The file never leaves the device | The file goes to the server |
 
-Решение: **привязка и показ — полностью в браузере; GDAL — необязательный сервис экспорта**, без GeoServer и PostGIS. Для хранения хватит обычной таблицы (или JSONB) и файлового хранилища. Тайлы понадобятся, только если пойдут большие листы или сотни слоёв на одной карте.
+**Decision: georeferencing and display run entirely in the browser; GDAL is an optional export service.** No GeoServer, no PostGIS. An ordinary table (or JSONB) and file storage are enough. Tiles become necessary only for very large sheets or hundreds of layers on one map.
 
-Как рисовать деформацию: на документ кладётся сетка 64×64, каждая вершина пересчитывается преобразованием, треугольники рисует WebGL. Один и тот же рендер годится для всех типов преобразований. Два режима:
-1. в отдельную канву, выровненную по меркатору → обычный `ImageOverlay`/`image source` (прототип; просто, работает с любой картой);
-2. прямо в слой карты (MapLibre custom layer) — резче при глубоком зуме, это следующий шаг.
+**How the warp is drawn.** A 64×64 mesh is laid over the document, every vertex is pushed through the transformation, and WebGL draws the triangles. One renderer serves every transformation type. There are two ways to show the result:
 
-## 4. Хранение и выдача
+1. Into a separate canvas aligned with Mercator, shown as an ordinary image overlay. Simple, and works with any map library. This is what the app does.
+2. Directly into the map's own layer (for example a MapLibre custom layer). Sharper at deep zoom. This is the next step.
 
-- **Хранить**: исходный файл (или растр страницы) + JSON: размер источника, страница PDF, список GCP `{image:[x,y], geo:[lon,lat]}`, тип преобразования, RMS. Геокоординаты — WGS84. Растр не «запекать»: точки можно поправить, качество не теряется.
-- **Совместимость**: экспорт/импорт **IIIF Georeference Annotation** (формат Allmaps) и строк `-gcp` для GDAL/QGIS (`.points`). Свой JSON проще, а конвертер — десяток строк.
-- **Экспорт**: PNG + `.pgw` (уже есть в прототипе) → открывается в QGIS; GeoTIFF/COG и XYZ-тайлы — сервисом с GDAL (`gdal_translate` + `gdalwarp`, команды прототип кладёт в JSON).
-- **Упаковка**:
-  - `@…/georef-core` — чистая математика, без DOM (браузер и Node), с тестами против `gdaltransform`;
-  - `@…/georef-warp` — WebGL-рендер + адаптеры Leaflet / MapLibre / OpenLayers;
-  - `<georef-editor>` — web component с редактором (встраивается в любой сайт, дашборд, другое приложение, независимо от фреймворка); события `change`/`save`, свойство `value` с JSON;
-  - REST-сервис (необязательно): `POST /georefs`, `GET /georefs/:id`, `GET /georefs/:id/export?format=geotiff|tiles`.
+## 4. Storage and delivery
 
-## 5. UX
+**What to store.** The source file (or the rasterised page) plus a JSON file: source size, PDF page, the list of control points `{image: [x, y], geo: [lon, lat]}`, the transformation type and the RMS. Geographic coordinates are WGS84. The raster is not baked in, so points can be corrected later with no loss of quality.
 
-- Две панели рядом (ПК) или одна над другой (телефон), переключатель «Документ / Оба / Карта».
-- Точки парами с одинаковыми номерами; порядок кликов свободный; незавершённая пара подсвечена.
-- После 2-й пары — предпросмотр подобием: документ уже лежит на карте примерно, 3-ю и следующие точки ставить намного легче.
-- Точки перетаскиваются, наложение пересчитывается на лету; ползунок прозрачности; подложка схема/спутник.
-- **Телефон**: палец закрывает цель, поэтому режим «прицел» — перекрестие в центре, двигаем изображение под него, кнопка «Поставить точку» (есть в прототипе). Для ПК в полной версии — лупа у курсора и клавиши-стрелки для сдвига на пиксель.
-- Поиск адреса (Nominatim; в продукте — свой геокодер или кеш, у публичного лимит 1 запрос/с), кнопка «моё местоположение», ввод координат цифрами.
-- Подсказки по шагам, RMS в метрах, «проверьте точку #N», совет ставить точки по углам, а не на одной линии.
-- Дальше: обрезка по полигону (убрать поля и легенду), автопривязка по штампу/координатной сетке, сравнение «шторкой».
+**Compatibility.** Export to and import from the IIIF Georeference Annotation (the Allmaps format) and `-gcp` lines for GDAL and QGIS. A native JSON format is simpler, and a converter is a dozen lines.
 
-## 6. Рекомендованный стек и архитектура
+**Export.** PNG with a `.pgw` world file opens in QGIS. GeoTIFF, COG and XYZ tiles come from the GDAL service (`gdal_translate` plus `gdalwarp`); the exported JSON carries the commands.
 
-- TypeScript, сборка Vite (library mode), без фреймворка в ядре.
-- Ядро преобразований — своё (оно маленькое, уже написано в прототипе). `@allmaps/transform` (MIT) — запасной вариант и источник для сверки.
-- pdf.js (PDF), proj4js (LKS94), Leaflet и MapLibre через адаптеры.
-- Экспорт: PNG+PGW в браузере; сервис на GDAL (контейнер `ghcr.io/osgeo/gdal`) — когда понадобится GeoTIFF/тайлы.
+**Packaging.**
 
+- `georef-core` — pure math, no DOM, runs in the browser and in Node, tested against `gdaltransform`.
+- `georef-warp` — the WebGL renderer plus adapters for Leaflet, MapLibre and OpenLayers.
+- `<georef-editor>` — a web component with the editor. It embeds in any site or app regardless of framework, fires `change` and `save` events, and exposes the JSON as `value`.
+- A REST service (optional): `POST /georefs`, `GET /georefs/:id`, `GET /georefs/:id/export?format=geotiff|tiles`.
+
+## 5. Interface
+
+- **Two panes** — side by side on a desktop, stacked on a phone — with a *Document / Both / Map* switch.
+- **Numbered pairs.** The two halves of a pair share a number. Clicks can come in any order. An unfinished pair is highlighted.
+- **Early preview.** After the second pair the document is already on the map, placed by similarity. The third and later points are much easier to set.
+- **Live editing.** Points can be dragged and the overlay is recomputed on the fly. An opacity slider; a map or satellite base layer.
+- **Phones.** A finger covers the target, so there is a crosshair mode: a crosshair in the centre, the image moves under it, and a *Place point* button sets the point. On a desktop, the full version should add a magnifier at the cursor and arrow keys to nudge by one pixel.
+- **Finding the place.** Address search through Nominatim. The public instance allows one request per second, so a product needs its own geocoder or a cache. Also worth adding: a "my location" button and typing coordinates in.
+- **Guidance.** Step-by-step hints, RMS in metres, "check point #N", and advice to spread points to the corners rather than along one line.
+- **Later.** Crop by polygon to remove margins and legends; automatic georeferencing from a title block or coordinate grid; a swipe comparison.
+
+## 6. Stack and architecture
+
+- TypeScript and Vite in library mode, with no framework in the core.
+- An own transformation core: it is small and already written. `@allmaps/transform` (MIT) is the fallback and a source for cross-checking.
+- pdf.js for PDFs, proj4js for national grids, Leaflet and MapLibre through adapters.
+- Export: PNG with a world file in the browser; a GDAL service (the `ghcr.io/osgeo/gdal` container) for GeoTIFF and tiles.
+
+```mermaid
+flowchart TD
+    A[File, photo or PDF] --> B[Rasterise: canvas / pdf.js]
+    B --> C[Point editor]
+    C --> D[Control points, JSON]
+    D --> E[georef-core: fit, RMS, leave-one-out]
+    E --> F[georef-warp: WebGL mesh]
+    F --> G[Adapter: Leaflet / MapLibre / OpenLayers]
+    D --> H[Storage: file + JSON]
+    H -.optional.-> I[GDAL service] --> J[GeoTIFF / tiles]
 ```
-файл/фото/PDF → [растеризация: canvas / pdf.js] → [редактор точек] → GCP JSON
-                                                         │
-                     [georef-core: fit, RMS, LOO] ←──────┘
-                              │
-        [georef-warp: WebGL-сетка] → адаптер Leaflet | MapLibre | OpenLayers
-                              │
-        хранение: файл + JSON  →  (необязательно) сервис GDAL → GeoTIFF / тайлы
-```
 
-## 7. План MVP и объём
+## 7. Plan and effort
 
-| Шаг | Содержание | Оценка |
+| Step | Content | Estimate |
 |---|---|---|
-| 1 | `georef-core` на TS: 5 преобразований, обратное преобразование, RMS, LOO, тесты против GDAL | 1–2 дня |
-| 2 | `georef-warp`: WebGL-рендер, адаптеры Leaflet и MapLibre (в т. ч. рисование в слой карты) | 2–3 дня |
-| 3 | `<georef-editor>`: две панели, точки, прицел, лупа, поиск, PDF-страницы, сохранение/загрузка JSON | 3–4 дня |
-| 4 | Экспорт: PNG+PGW, IIIF-аннотация, команды GDAL | 1 день |
-| 5 | Встраивание в первый проект (другое приложение или дашборд), хранение в его БД | 1–2 дня |
-| 6 | Необязательно: сервис GDAL (GeoTIFF/COG/тайлы), обрезка полигоном | 2–3 дня |
+| 1 | `georef-core` in TypeScript: five transformations, the inverse transformation, RMS, leave-one-out, tests against GDAL | 1–2 days |
+| 2 | `georef-warp`: the WebGL renderer, Leaflet and MapLibre adapters, including drawing into the map layer | 2–3 days |
+| 3 | `<georef-editor>`: two panes, points, crosshair, magnifier, search, PDF pages, saving and loading JSON | 3–4 days |
+| 4 | Export: PNG with a world file, the IIIF annotation, GDAL commands | 1 day |
+| 5 | Embedding in a first host project, storage in its database | 1–2 days |
+| 6 | Optional: the GDAL service (GeoTIFF, COG, tiles), crop by polygon | 2–3 days |
 
-Итого MVP (шаги 1–5): **≈ 8–12 рабочих дней**; с шагом 6 — около трёх недель.
+Steps 1–5 come to **about 8–12 working days**; with step 6, about three weeks.
 
-## 8. Риски и открытые вопросы
+## 8. Risks and open questions
 
-- Большие листы на телефоне: предел текстуры 4096 пикс. — для A0 в полном разрешении потребуются тайлы (шаг 6).
-- HEIC с iPhone: Chrome не декодирует; Safari отдаёт JPEG при выборе из галереи. Нужна проверка на устройстве.
-- Публичные тайлы OSM/Esri и Nominatim — только для небольшой нагрузки; в продукте нужны свои источники подложки и геокодер.
-- Решить: первый проект для встраивания; нужен ли экспорт GeoTIFF сразу; нужны ли координаты LKS94; где хранить файлы.
+- **Large sheets on phones.** The texture limit is 4096 px, so an A0 sheet at full resolution needs tiles (step 6).
+- **HEIC from iPhones.** Chrome cannot decode it; Safari hands over a JPEG when a photo is picked from the gallery. This needs testing on a device.
+- **Public base maps and geocoder.** OpenStreetMap and Esri tiles and Nominatim are fine for light use only. A product needs its own base map sources and geocoder.
+- **To decide.** The first host project; whether national-grid coordinates are needed in the editor; where files are stored.
 
-## 9. Что уже сделано (2026-12-13)
+## 9. Status
 
-Прототип вырос в отдельный сервис: **https://pdfmap.impulsera.app/** (решено: сначала отдельно, GeoTIFF нужен сразу). Устройство и выкладка — в `README.md`.
+The prototype has grown into a standalone service at **https://pdfmap.impulsera.app/**. See the [README](../README.md) for the layout and deployment.
 
-- `web/js/georef-core.js` — ядро (шаг 1 плана, пока на JS, тесты `tests/core.test.mjs`).
-- `web/js/georef-warp.js` — WebGL-деформация в канву; адаптер пока один — Leaflet (часть шага 2).
-- `web/js/app.js` — редактор: две панели, точки, прицел, поиск адреса, PDF-страницы, экспорт JSON / PNG+PGW / GeoTIFF.
-- `server/app.py` — сервис GDAL (шаг 6): GeoTIFF в Web Mercator, LKS94 или WGS84.
+**Done**
 
-Ещё не сделано: сохранение привязок на сервере и ссылка «поделиться», импорт JSON, лупа, обрезка полигоном, рисование прямо в слой карты, адаптер MapLibre, web component `<georef-editor>` и npm-пакеты, тайлы/COG, сверка ядра с `gdaltransform`.
+- `web/js/georef-core.js` — the core (step 1; still JavaScript, with tests in `tests/core.test.mjs`).
+- `web/js/georef-warp.js` — the WebGL warp into a canvas. One adapter so far, for Leaflet (part of step 2).
+- `web/js/app.js` — the editor: two panes, points, crosshair mode, address search, PDF pages, export to JSON, PNG with a world file, and GeoTIFF.
+- `server/app.py` — the GDAL service (step 6): GeoTIFF in Web Mercator, LKS94 or WGS84.
+- An interface in Lithuanian, English and Russian.
+
+**Not yet done**
+
+- Saving georeferences on the server and sharing them by link
+- Importing a saved JSON
+- A magnifier and crop by polygon
+- Drawing directly into the map layer; a MapLibre adapter
+- The `<georef-editor>` web component and npm packages
+- Tiles and Cloud Optimized GeoTIFF
+- Cross-checking the core against `gdaltransform`

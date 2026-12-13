@@ -1,5 +1,7 @@
 # PDF to Map
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) [![Live demo](https://img.shields.io/badge/demo-pdfmap.impulsera.app-3b82f6)](https://pdfmap.impulsera.app/)
+
 **Put any plan, drawing, scan or photo on a real map — in the browser.**
 Upload an image or PDF, mark three or more matching points, and the document is warped onto the map with adjustable opacity. Export the result as a GeoTIFF.
 
@@ -93,7 +95,7 @@ python tests/api_smoke.py https://pdfmap.impulsera.app EPSG:3346 tps out.tif   #
 | `web/vendor/` | Leaflet 1.9.4 and pdf.js 3.11.174, unmodified |
 | `server/app.py` | GeoTIFF export service: Python standard library + GDAL 3.12 in a container |
 | `deploy/` | nginx config and a deploy script |
-| `docs/ANALYSIS.md` | Design notes: survey of existing tools, the math, architecture, roadmap (in Russian) |
+| [`docs/ANALYSIS.md`](docs/ANALYSIS.md) | Design notes: survey of existing tools, the math, browser versus server, architecture, plan |
 
 ## Export formats
 
@@ -154,6 +156,8 @@ The host nginx serves the static files and proxies `/api/` to the container on `
 - The base maps (OpenStreetMap, Esri World Imagery) and the address search (Nominatim) are public services with usage policies. For heavy use, plug in your own sources.
 - Accuracy is limited by the base map, typically 1–3 m, not by the math.
 
-## Third-party licences
+## Licence
 
-`web/vendor/` contains Leaflet 1.9.4 (BSD-2-Clause) and pdf.js 3.11.174 (Apache-2.0), unmodified and with their own copyright notices.
+[MIT](LICENSE) — use it, change it, ship it.
+
+Third-party code: `web/vendor/` contains Leaflet 1.9.4 (BSD-2-Clause) and pdf.js 3.11.174 (Apache-2.0), unmodified and with their own copyright notices.
