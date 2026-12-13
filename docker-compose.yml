@@ -1,0 +1,19 @@
+# pdfmap — сервис экспорта GeoTIFF (GDAL). Статика отдаётся nginx хоста из ./web.
+services:
+  api:
+    build: ./server
+    container_name: pdfmap-api
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8111:8000"
+    read_only: true
+    tmpfs:
+      - /tmp:size=1g,mode=1777
+    mem_limit: 1500m
+    cpus: 2
+    pids_limit: 128
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      options: { max-size: "5m", max-file: "2" }
