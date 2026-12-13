@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""pdfmap-api — экспорт привязанного документа в GeoTIFF через GDAL.
+"""pdfmap-api — export of a georeferenced document to GeoTIFF with GDAL.
 
-Только стандартная библиотека. Один метод:
+Standard library only. One method:
 
   POST /api/export/geotiff
-    тело: 4 байта (uint32 BE) длина JSON | JSON | картинка (PNG или JPEG)
+    body: 4 bytes (uint32 BE) JSON length | JSON | image (PNG or JPEG)
     JSON: {name, method: order1|order2|tps, srs: EPSG:3857|EPSG:3346|EPSG:4326,
            gcps: [[px, py, X, Y], ...]  (X, Y — EPSG:3857),
            bounds: [minX, minY, maxX, maxY] (EPSG:3857), width, height}
-    ответ: image/tiff; при ошибке JSON {"error": код, "message": пояснение по-английски},
-    коды: bad_request, too_large, busy, timeout, gdal_failed, internal, not_found (переводит клиент)
+    response: image/tiff; on error JSON {"error": code, "message": explanation in English},
+    codes: bad_request, too_large, busy, timeout, gdal_failed, internal, not_found (translated by the client)
 
   GET /api/health -> {"ok": true, "gdal": "..."}
 
-Файлы живут только во временном каталоге на время запроса.
+Files live only in a temporary directory for the duration of the request.
 """
 import json
 import math
@@ -99,9 +99,9 @@ def export(req, image, tmp):
     run(cmd + [src, "gcp.vrt"], tmp)
     cmd = ["gdalwarp", "-q", "-overwrite", "-t_srs", req["srs"], *METHODS[req["method"]], "-r", "bilinear", "-dstalpha",
            "-wm", "256", "-co", "COMPRESS=DEFLATE", "-co", "PREDICTOR=2", "-co", "TILED=YES"]
-    if req["srs"] == "EPSG:3857":  # тот же охват и размер, что на экране
+    if req["srs"] == "EPSG:3857":  # same extent and size as on screen
         cmd += ["-te", *[repr(v) for v in req["bounds"]], "-ts", str(req["width"]), str(req["height"])]
-    else:  # в другой проекции охват считает GDAL, ограничиваем только ширину
+    else:  # in another projection GDAL computes the extent, we only cap the width
         cmd += ["-ts", str(req["width"]), "0"]
     run(cmd + ["gcp.vrt", "out.tif"], tmp)
     return os.path.join(tmp, "out.tif")

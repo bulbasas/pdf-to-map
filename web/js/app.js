@@ -1,4 +1,4 @@
-/* PDF to Map — приложение: две панели (документ и карта), точки, наложение, экспорт. */
+/* PDF to Map — the app: two panes (document and map), points, overlay, export. */
 import { MIN, analyze, resolveType } from './georef-core.js';
 import { createWarper } from './georef-warp.js';
 import { t, has, applyDom, getLang, setLang, onLang } from './i18n.js';
@@ -12,7 +12,7 @@ let warper;
 try { warper = createWarper(); } catch (e) { applyDom(); document.getElementById('hint').textContent = t('noWebgl'); throw e; }
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 
-/* ---------- карты ---------- */
+/* ---------- maps ---------- */
 const imgMap = L.map('img', { crs: L.CRS.Simple, minZoom: -6, maxZoom: 5, zoomSnap: 0.25, attributionControl: false });
 imgMap.setView([0, 0], 0);
 const geoMap = L.map('map', { zoomSnap: 0.5 }).setView([55.2, 23.9], 7);
@@ -21,7 +21,7 @@ const sat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Wo
 let layerCtl = null;
 function buildLayerCtl() { if (layerCtl) layerCtl.remove(); layerCtl = L.control.layers({ [t('layerMap')]: osm, [t('layerSat')]: sat }, null, { position: 'topright' }).addTo(geoMap); }
 buildLayerCtl();
-/* ImageOverlay, которому вместо URL отдают готовую канву */
+/* ImageOverlay that takes a ready canvas instead of a URL */
 const CanvasOverlay = L.ImageOverlay.extend({
   _initImage() { const c = this._image = this._url; c.classList.add('leaflet-image-layer'); if (this._zoomAnimated) c.classList.add('leaflet-zoom-animated'); }
 });
@@ -38,7 +38,7 @@ geoMap.on('click', e => { if (!aiming()) addGeoPoint(e.latlng); });
 $('aimImg').onclick = () => addImgPoint(imgMap.getCenter());
 $('aimMap').onclick = () => addGeoPoint(geoMap.getCenter());
 
-/* Полная пересборка маркеров + пересчёт. */
+/* Rebuild all markers and recompute. */
 function sync() {
   imgMarkers.clearLayers(); geoMarkers.clearLayers();
   recompute();
@@ -66,7 +66,7 @@ function recompute() {
     const src = pairs.map(p => [p.img[0], -p.img[1]]);
     const dst = pairs.map(p => { const m = MERC.project(L.latLng(p.geo)); return [m.x, m.y]; });
     const want = $('type').value, { type, downgraded } = resolveType(want, n);
-    const cos = Math.cos(pairs.reduce((s, p) => s + p.geo[0], 0) / n * Math.PI / 180); /* меркатор -> метры на местности */
+    const cos = Math.cos(pairs.reduce((s, p) => s + p.geo[0], 0) / n * Math.PI / 180); /* Mercator -> ground metres */
     const a = analyze(type, src, dst, { eps: 0.05 / cos }), box = a && warper.warp(a.f);
     if (!box) msg = t('degenerate');
     else {
@@ -102,7 +102,7 @@ $('chips').onclick = e => {
   if (p.img) imgMap.panTo([-p.img[1], p.img[0]]); if (p.geo) geoMap.panTo(p.geo);
 };
 
-/* ---------- загрузка ---------- */
+/* ---------- loading ---------- */
 function setSource(canvas, name) {
   S.src = canvas; S.w = canvas.width; S.h = canvas.height; S.name = name; S.points = [];
   warper.setSource(canvas);
@@ -153,7 +153,7 @@ addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; $('
 addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => { e.preventDefault(); dragDepth = 0; $('drop').style.display = 'none'; const f = e.dataTransfer.files[0]; if (f) loadFile(f); });
 
-/* ---------- демо: «план» из повёрнутых тайлов OSM, точки известны аналитически ---------- */
+/* ---------- demo: a "plan" made of rotated OSM tiles, points known analytically ---------- */
 async function demo() {
   try {
     setHint(t('demoPrep'));
@@ -180,7 +180,7 @@ async function demo() {
 }
 $('demo').onclick = demo;
 
-/* ---------- панель ---------- */
+/* ---------- toolbar ---------- */
 $('type').onchange = sync;
 $('op').oninput = e => { if (overlay) overlay.setOpacity(e.target.value / 100); };
 document.querySelectorAll('#views .btn').forEach(b => b.onclick = () => {
@@ -198,7 +198,7 @@ $('q').onkeydown = async e => {
   } catch (err) { setHint(`<span class="bad">${t('addrDown')}</span>`); }
 };
 
-/* ---------- экспорт ---------- */
+/* ---------- export ---------- */
 function download(name, blob) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); }
 const baseName = () => S.name.replace(/\.[^.]+$/, '').replace(/[^\w\-а-яё]+/gi, '_').replace(/^_+|_+$/g, '') || 'georef';
 const WARP_OPT = { sim: '-order 1', affine: '-order 1', proj: '-tps', poly2: '-order 2', tps: '-tps' };
@@ -223,9 +223,9 @@ $('expPng').onclick = () => {
   });
 };
 
-/* GeoTIFF считает сервер (GDAL). Чтобы результат совпал с экраном для любого преобразования,
- * отправляем не пользовательские точки, а сетку точек уже подобранного преобразования в EPSG:3857:
- * 2×2 для линейных (order 1 точен), 4×4 для полинома 2, 15×15 + TPS для перспективы и TPS. */
+/* GeoTIFF is produced by the server (GDAL). To match the screen for any transformation
+ * we send not the user points but a grid sampled from the fitted transformation in EPSG:3857:
+ * 2×2 for linear ones (order 1 is exact), 4×4 for polynomial 2, 15×15 + TPS for projective and TPS. */
 function tiffRequest() {
   const { type, f, box } = S.result;
   const k = type === 'sim' || type === 'affine' ? 1 : type === 'poly2' ? 3 : 14;
@@ -254,7 +254,7 @@ $('expTif').onclick = async () => {
     const r = await fetch('api/export/geotiff', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: new Blob([head, meta, img]) });
     if (!r.ok) {
       let code = { 413: 'too_large', 429: 'busy', 503: 'busy', 504: 'timeout' }[r.status];
-      try { code = (await r.json()).error || code; } catch (_) { /* ответ не JSON (например, от nginx) */ }
+      try { code = (await r.json()).error || code; } catch (_) { /* not a JSON response (e.g. from nginx) */ }
       throw new Error(has('e_' + code) ? t('e_' + code) : t('errHttp', { s: r.status }));
     }
     download(`${req.name}.${req.srs.replace(':', '')}.tif`, await r.blob());
@@ -263,7 +263,7 @@ $('expTif').onclick = async () => {
   finally { btn.disabled = !(S.result && S.result.n >= 3); }
 };
 
-/* ---------- язык ---------- */
+/* ---------- language ---------- */
 function showPageCount() { $('pageN').textContent = S.pdf ? t('pageOf', { n: S.pdf.numPages }) : ''; }
 function markLang() { document.querySelectorAll('#langs .btn').forEach(b => b.classList.toggle('on', b.dataset.lang === getLang())); }
 document.querySelectorAll('#langs .btn').forEach(b => b.onclick = () => setLang(b.dataset.lang));
@@ -271,4 +271,4 @@ onLang(() => { markLang(); buildLayerCtl(); showPageCount(); recompute(); });
 applyDom(); markLang();
 
 recompute();
-window.pdfmap = { S, demo, sync, loadFile, tiffRequest, setLang, getLang }; /* для отладки и тестов в браузере */
+window.pdfmap = { S, demo, sync, loadFile, tiffRequest, setLang, getLang }; /* for debugging and in-browser tests */

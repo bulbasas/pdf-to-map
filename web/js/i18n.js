@@ -1,6 +1,6 @@
-/* i18n — три языка: литовский (по умолчанию), английский, русский.
- * В HTML: data-i18n="key" (текст), data-i18n-title, data-i18n-placeholder. В коде: t('key', {vars}).
- * Выбор хранится в localStorage; ?lang=en в адресе задаёт язык явно.
+/* i18n — three languages: Lithuanian (default), English, Russian.
+ * In HTML: data-i18n="key" (text), data-i18n-title, data-i18n-placeholder. In code: t('key', {vars}).
+ * The choice is stored in localStorage; ?lang=en in the URL sets the language explicitly.
  */
 export const LANGS = ['lt', 'en', 'ru'];
 const KEY = 'pdfmap.lang';
@@ -83,7 +83,7 @@ const D = {
 function initial() {
   const q = new URLSearchParams(location.search).get('lang');
   if (LANGS.includes(q)) return q;
-  try { const s = localStorage.getItem(KEY); if (LANGS.includes(s)) return s; } catch (_) { /* хранилище закрыто */ }
+  try { const s = localStorage.getItem(KEY); if (LANGS.includes(s)) return s; } catch (_) { /* storage unavailable */ }
   return 'lt';
 }
 let lang = initial();
@@ -96,7 +96,7 @@ export function t(key, vars) {
   if (vars) s = s.replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? '');
   return s;
 }
-/** Подставить переводы в разметку. */
+/** Applies translations to the markup. */
 export function applyDom(root = document) {
   document.documentElement.lang = lang;
   root.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
@@ -107,6 +107,6 @@ export function onLang(fn) { listeners.push(fn); }
 export function setLang(l) {
   if (!LANGS.includes(l) || l === lang) return;
   lang = l;
-  try { localStorage.setItem(KEY, l); } catch (_) { /* хранилище закрыто */ }
+  try { localStorage.setItem(KEY, l); } catch (_) { /* storage unavailable */ }
   applyDom(); listeners.forEach(fn => fn(l));
 }

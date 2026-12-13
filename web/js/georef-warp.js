@@ -1,6 +1,6 @@
-/* georef-warp — деформация документа через WebGL-сетку в канву, выровненную по осям карты.
- * От библиотеки карт не зависит: результат (canvas + границы) кладётся в Leaflet ImageOverlay,
- * MapLibre image source или OpenLayers ImageStatic.
+/* georef-warp — warps the document through a WebGL mesh into a canvas aligned with the map axes.
+ * Independent of the map library: the result (canvas + bounds) goes into a Leaflet ImageOverlay,
+ * a MapLibre image source or an OpenLayers ImageStatic.
  */
 export function createWarper({ grid = 64, maxOut = 4096 } = {}) {
   const canvas = document.createElement('canvas');
@@ -27,7 +27,7 @@ export function createWarper({ grid = 64, maxOut = 4096 } = {}) {
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
   gl.clearColor(0, 0, 0, 0);
 
-  /** Задать исходный документ (canvas). Слишком большой уменьшается до предела текстуры. */
+  /** Sets the source document (canvas). One that is too large is downscaled to the texture limit. */
   function setSource(src) {
     w = src.width; h = src.height;
     const max = gl.getParameter(gl.MAX_TEXTURE_SIZE); let c = src;
@@ -41,9 +41,9 @@ export function createWarper({ grid = 64, maxOut = 4096 } = {}) {
   }
 
   /**
-   * Нарисовать документ преобразованием f([x,-y]) -> [X,Y].
-   * @returns {null|{minX,minY,maxX,maxY,ow,oh,unit}} границы в единицах карты, размер канвы,
-   *          unit — единиц карты на пиксель исходника. null — преобразование вырождено.
+   * Draws the document with the transformation f([x,-y]) -> [X,Y].
+   * @returns {null|{minX,minY,maxX,maxY,ow,oh,unit}} bounds in map units, canvas size,
+   *          unit is map units per source pixel. null if the transformation is degenerate.
    */
   function warp(f) {
     if (!w) return null;

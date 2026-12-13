@@ -1,10 +1,10 @@
-/* georef-core — математика привязки. Без DOM и зависимостей: работает в браузере и в Node.
+/* georef-core — georeferencing maths. No DOM, no dependencies: runs in the browser and in Node.
  *
- * Точки документа передаются как [x, -y] (ось Y вверх), точки карты — в любой плоской системе
- * (в приложении EPSG:3857, метры). Все функции чистые.
+ * Document points are passed as [x, -y] (Y axis up), map points in any planar system
+ * (the app uses EPSG:3857, metres). All functions are pure.
  */
 
-/** Решение A·x = b методом Гаусса с выбором главного элемента. null — вырожденная система. */
+/** Solves A·x = b by Gaussian elimination with pivoting. null means a singular system. */
 export function solve(A, b) {
   const n = A.length, M = A.map((r, i) => [...r, b[i]]);
   for (let c = 0; c < n; c++) {
@@ -21,7 +21,7 @@ export function solve(A, b) {
   return M.map((r, i) => r[n] / r[i]);
 }
 
-/** Наименьшие квадраты через нормальные уравнения (входы заранее нормированы). */
+/** Least squares via normal equations (inputs are normalised beforehand). */
 export function lsq(rows, rhs) {
   const m = rows[0].length, A = Array.from({ length: m }, () => new Array(m).fill(0)), b = new Array(m).fill(0);
   rows.forEach((r, k) => { for (let i = 0; i < m; i++) { b[i] += r[i] * rhs[k]; for (let j = 0; j < m; j++) A[i][j] += r[i] * r[j]; } });
@@ -34,14 +34,14 @@ function normer(pts) {
   return { to: p => [(p[0] - cx) / s, (p[1] - cy) / s], from: q => [q[0] * s + cx, q[1] * s + cy] };
 }
 
-/** Минимальное число пар для каждого преобразования. */
+/** Minimum number of point pairs for each transformation. */
 export const MIN = { sim: 2, affine: 3, proj: 4, poly2: 6, tps: 3 };
 
 /**
- * Подбирает преобразование src -> dst.
+ * Fits a transformation src -> dst.
  * @param {'sim'|'affine'|'proj'|'poly2'|'tps'} type
- * @returns {((p:number[])=>number[]|null)|null} функция точки; null — вырождено.
- *          Для 'proj' функция возвращает null за линией горизонта.
+ * @returns {((p:number[])=>number[]|null)|null} point function; null if degenerate.
+ *          For 'proj' the function returns null beyond the horizon line.
  */
 export function fit(type, src, dst) {
   if (src.length < MIN[type]) return null;
@@ -76,7 +76,7 @@ export function fit(type, src, dst) {
   return p => { const q = g(ns.to(p)); return q && nd.from(q); };
 }
 
-/** Какое преобразование реально применить: 'auto' и нехватка точек сводятся к подобию/аффинному. */
+/** Which transformation to actually apply: 'auto' and too few points fall back to similarity/affine. */
 export function resolveType(requested, n) {
   const fallback = n >= 3 ? 'affine' : 'sim';
   if (requested === 'auto') return { type: fallback, downgraded: false };
@@ -84,9 +84,9 @@ export function resolveType(requested, n) {
 }
 
 /**
- * Полный расчёт: преобразование, невязки, RMS, подозрительная точка.
- * Невязки — в единицах dst. Для TPS (проходит через точки точно) контроль считается по аффинному.
- * Плохая точка ищется leave-one-out: та, без которой RMS остальных падает минимум вдвое.
+ * Full analysis: transformation, residuals, RMS, suspicious point.
+ * Residuals are in dst units. For TPS (which passes through the points exactly) the check uses the affine fit.
+ * The bad point is found by leave-one-out: the one whose removal at least halves the RMS of the rest.
  * @returns {null|{type,f,residuals:number[],rms:number,exact:boolean,control:string,badIndex:number}}
  */
 export function analyze(type, src, dst, { eps = 0 } = {}) {

@@ -1,4 +1,4 @@
-# pdfmap — сервис экспорта GeoTIFF (GDAL). Статика отдаётся nginx хоста из ./web.
+# pdfmap — GeoTIFF export service (GDAL). Static files are served by the host nginx from ./web.
 services:
   api:
     build: ./server

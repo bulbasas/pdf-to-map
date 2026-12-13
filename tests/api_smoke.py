@@ -1,4 +1,4 @@
-"""Дымовой тест API: шлёт маленький PNG с 4 опорными точками, сохраняет GeoTIFF.
+"""API smoke test: sends a small PNG with 4 control points and saves the GeoTIFF.
    python tests/api_smoke.py [base_url] [srs] [method] [out.tif]"""
 import json, struct, sys, urllib.request, zlib
 
@@ -12,7 +12,7 @@ def chunk(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zl
 rows = b"".join(b"\x00" + b"".join(bytes((x * 255 // W, y * 255 // H, 128)) for x in range(W)) for y in range(H))
 png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
 
-x0, y0, m = 2814000.0, 7301000.0, 2.0  # 2 м/пикс, без поворота
+x0, y0, m = 2814000.0, 7301000.0, 2.0  # 2 m/px, no rotation
 n = 1 if method == "order1" else 3 if method == "order2" else 6
 gcps = [[W * i / n, H * j / n, x0 + m * W * i / n, y0 - m * H * j / n] for j in range(n + 1) for i in range(n + 1)]
 meta = json.dumps({"name": "smoke", "method": method, "srs": srs, "gcps": gcps,
